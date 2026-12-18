@@ -2,7 +2,7 @@
 
 Robot de la categoría minisumo: dentro del dohyo busca al oponente, lo empuja fuera y evita salirse del ring, todo de forma autónoma con un **ESP32**, tres sensores de distancia **VL53L1X** y dos sensores de línea **QTR-1A**.
 
-Proyecto final de Sensores y Acondicionamiento de Señales, Ingeniería Mecatrónica, IPN UPIIH (junio 2025). Hecho en equipo con Carlos Alberto García Mera y Daniel Zúñiga Barrera.
+Proyecto final de Sensores y Acondicionamiento de Señales, Ingeniería Mecatrónica, IPN UPIIH (junio 2025). Hecho en equipo con Carlos Alberto García Mera y Daniel Zúñiga Barrera; el diseño, la electrónica y la programación los trabajamos los tres en conjunto.
 
 <p align="center">
   <img src="docs/fotos/robot_frente.jpg" width="32%" alt="FERRAS de frente: chasis rojo impreso en 3D con sensores al frente"/>
@@ -41,7 +41,8 @@ Cada maniobra es un pequeño estado con su tiempo (`RETROCEDIENDO`, `GIRANDO_180
 | Estructura | Chasis impreso en 3D, llantas de minisumo 33 × 20 mm y cuchilla frontal de acero |
 
 <p align="center">
-  <img src="docs/fotos/modelo_3d.jpg" width="60%" alt="Modelo 3D del chasis"/>
+  <img src="docs/fotos/modelo_3d.jpg" width="48%" alt="Modelo 3D del chasis"/>
+  <img src="docs/fotos/competencia.jpg" width="24%" alt="El equipo en la competencia, con FERRAS en el dohyo"/>
 </p>
 
 ## Pines (ESP32)
