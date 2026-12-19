@@ -10,6 +10,11 @@ Proyecto final de Sensores y Acondicionamiento de Señales, Ingeniería Mecatró
   <img src="docs/fotos/cableado.jpg" width="32%" alt="Cableado del ESP32, los sensores y el puente H dentro del chasis"/>
 </p>
 
+<p align="center">
+  <a href="docs/video.mp4"><img src="docs/video_portada.jpg" width="35%" alt="FERRAS moviéndose"/></a>
+  <br><sub>▶ Video en funcionamiento</sub>
+</p>
+
 ## Requisitos
 
 **Hardware**
