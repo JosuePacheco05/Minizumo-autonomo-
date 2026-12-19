@@ -1,4 +1,4 @@
-// Funciones de control de motores
+// Minisumo Ferras: ESP32 con DRV8833, 3 VL53L1X (frente, izq, der) y 2 QTR para la línea
 #include <Wire.h>
 #include <VL53L1X.h>
 
@@ -14,7 +14,7 @@
 #define QTR_IZQ 34
 #define QTR_DER 35
 
-// Pin de activación (sensor infrarrojo)
+// Receptor IR del módulo de arranque
 #define PIN_ACTIVACION 23
 
 // Configuración PWM
@@ -33,28 +33,26 @@ VL53L1X sensor_derecho;
 #define ADDR_IZQUIERDO 0x31
 #define ADDR_DERECHO 0x32
 
-// Pines XSHUT para configurar direcciones I2C únicas
+// Los tres VL53L1X traen la misma dirección I2C; con XSHUT se prenden uno por uno
+// para cambiársela (ver configurar_sensores_vl53)
 #define XSHUT_FRONTAL 19
 #define XSHUT_IZQ 18
 #define XSHUT_DER 5
 
-// Variables de configuración
 float multiplicador_vl53 = 1.0;
+// lecturas del QTR entre estos dos valores cuentan como línea
 int umbral_qtr_min = 100;
 int umbral_qtr_max = 3000;
 
-// Variables de estado
 bool robot_activo = false;
 unsigned long tiempo_deteccion_cercana = 0;
 bool detectando_cercana = false;
 unsigned long tiempo_busqueda = 0;
 
-// Variables de control de tiempo
 unsigned long tiempo_accion_actual = 0;
 unsigned long tiempo_giro_evasivo = 0;
 bool en_giro_evasivo = false;
 
-// Estados de evitación de línea
 enum EstadoEvitacion {
   NORMAL,
   RETROCEDIENDO_IZQ,
@@ -64,15 +62,14 @@ enum EstadoEvitacion {
 };
 EstadoEvitacion estado_evitacion = NORMAL;
 
-// Constantes de operación
-#define DISTANCIA_ATAQUE 400  // 40cm en mm
-#define DISTANCIA_CERCANA 30  // 3cm en mm
-#define TIEMPO_DETECCION_CERCANA 2000  // 2 segundos
-#define TIEMPO_BUSQUEDA_AVANCE 500    // 0.5 segundos
-#define TIEMPO_BUSQUEDA_GIRO 100      // Tiempo de giro para ~20°
-#define TIEMPO_RETROCESO 400          // Tiempo de retroceso
-#define TIEMPO_GIRO_180 1000          // Tiempo para giro de 180°
-#define TIEMPO_GIRO_EVASIVO 300       // Tiempo giro evasivo
+#define DISTANCIA_ATAQUE 400  // mm
+#define DISTANCIA_CERCANA 30  // mm
+#define TIEMPO_DETECCION_CERCANA 2000  // ms
+#define TIEMPO_BUSQUEDA_AVANCE 500    // ms
+#define TIEMPO_BUSQUEDA_GIRO 100      // ~20° de giro
+#define TIEMPO_RETROCESO 400
+#define TIEMPO_GIRO_180 1000          // ~180°
+#define TIEMPO_GIRO_EVASIVO 300
 #define POTENCIA_MAXIMA 255
 #define POTENCIA_GIRO 200
 #define POTENCIA_AVANCE 180
@@ -83,33 +80,27 @@ void setup() {
   Serial.begin(115200);
   Serial.println("Iniciando robot minisumo...");
 
-  // Configurar pines de motores
   pinMode(MOTOR_IZQ_A, OUTPUT);
   pinMode(MOTOR_IZQ_B, OUTPUT);
   pinMode(MOTOR_DER_A, OUTPUT);
   pinMode(MOTOR_DER_B, OUTPUT);
 
-  // Configurar PWM
   ledcSetup(PWM_CHANNEL_IZQ, PWM_FREQ, PWM_RESOLUTION);
   ledcSetup(PWM_CHANNEL_DER, PWM_FREQ, PWM_RESOLUTION);
   ledcAttachPin(PWM_IZQ, PWM_CHANNEL_IZQ);
   ledcAttachPin(PWM_DER, PWM_CHANNEL_DER);
 
-  // Configurar pines de sensores
   pinMode(QTR_IZQ, INPUT);
   pinMode(QTR_DER, INPUT);
-  pinMode(PIN_ACTIVACION, INPUT); // Sensor IR sin pull-up
+  pinMode(PIN_ACTIVACION, INPUT); // sin pull-up
 
-  // Configurar pines XSHUT
   pinMode(XSHUT_FRONTAL, OUTPUT);
   pinMode(XSHUT_IZQ, OUTPUT);
   pinMode(XSHUT_DER, OUTPUT);
 
-  // Inicializar I2C
   Wire.begin();
   Serial.println("Bus I2C inicializado");
 
-  // Configurar sensores VL53L1X
   configurar_sensores_vl53();
 
   Serial.println("Robot minisumo inicializado - LISTO PARA COMPETIR");
@@ -118,13 +109,12 @@ void setup() {
 
   tiempo_busqueda = millis();
 
-  // Test inicial de motores
+  // al prender mueve cada motor medio segundo para ver que todos respondan
   Serial.println("Test inicial de motores...");
   test_motores();
 }
 
 void loop() {
-  // Verificar activación
   verificar_activacion();
 
   if (!robot_activo) {
@@ -132,7 +122,6 @@ void loop() {
     return;
   }
 
-  // Leer sensores
   int qtr_izq = analogRead(QTR_IZQ);
   int qtr_der = analogRead(QTR_DER);
 
@@ -140,7 +129,6 @@ void loop() {
   uint16_t dist_izq = leer_sensor_vl53(sensor_izquierdo);
   uint16_t dist_der = leer_sensor_vl53(sensor_derecho);
 
-  // Debug cada segundo
   static unsigned long ultimo_debug = 0;
   if (millis() - ultimo_debug > 1000) {
     Serial.printf("QTR: %d,%d | VL53: %d,%d,%d | Estado: %d\n",
@@ -148,17 +136,15 @@ void loop() {
     ultimo_debug = millis();
   }
 
-  // PRIORIDAD 1: EVITAR LÍNEA
+  // Primero no salirse del dohyo, luego atacar, y si no ve a nadie, buscar
   if (manejar_evitacion_linea(qtr_izq, qtr_der)) {
     return;
   }
 
-  // PRIORIDAD 2: ATAQUE
   if (manejar_ataque(dist_frontal, dist_izq, dist_der)) {
     return;
   }
 
-  // PRIORIDAD 3: BÚSQUEDA
   manejar_busqueda();
 }
 
@@ -191,7 +177,7 @@ void verificar_activacion() {
   static unsigned long ultimo_cambio = 0;
   static bool ultimo_estado = false;
 
-  // Sensor infrarrojo: HIGH cuando detecta, LOW cuando no detecta
+  // HIGH = llegó la señal de arranque
   bool estado_actual = digitalRead(PIN_ACTIVACION) == HIGH;
 
   if (estado_actual != ultimo_estado && millis() - ultimo_cambio > 50) {
@@ -208,8 +194,8 @@ void verificar_activacion() {
   }
   ultimo_estado = estado_actual;
 
-  // El robot se mantiene activo una vez iniciado hasta reset manual
-  // Para desactivar manualmente, puedes enviar 'd' por serial
+  // Una vez arrancado ya no se apaga con el IR, solo con reset
+  // o mandando 'd' por serial (para pruebas)
   if (Serial.available()) {
     char comando = Serial.read();
     if (comando == 'd' || comando == 'D') {
@@ -227,12 +213,10 @@ bool manejar_evitacion_linea(int qtr_izq, int qtr_der) {
   bool linea_izq = (qtr_izq >= umbral_qtr_min && qtr_izq <= umbral_qtr_max);
   bool linea_der = (qtr_der >= umbral_qtr_min && qtr_der <= umbral_qtr_max);
 
-  // Si no hay línea y no estamos en proceso de evitación
   if (!linea_izq && !linea_der && estado_evitacion == NORMAL) {
     return false;
   }
 
-  // Manejar estados de evitación
   switch (estado_evitacion) {
     case NORMAL:
       if (linea_izq && linea_der) {
@@ -284,7 +268,6 @@ bool manejar_evitacion_linea(int qtr_izq, int qtr_der) {
 }
 
 bool manejar_ataque(uint16_t dist_frontal, uint16_t dist_izq, uint16_t dist_der) {
-  // Manejar giro evasivo si está activo
   if (en_giro_evasivo) {
     if (millis() - tiempo_giro_evasivo >= TIEMPO_GIRO_EVASIVO) {
       en_giro_evasivo = false;
@@ -295,19 +278,17 @@ bool manejar_ataque(uint16_t dist_frontal, uint16_t dist_izq, uint16_t dist_der)
     return true;
   }
 
-  // Solo atacar si algún sensor detecta algo dentro del rango
   if (dist_frontal > DISTANCIA_ATAQUE && dist_izq > DISTANCIA_ATAQUE && dist_der > DISTANCIA_ATAQUE) {
     detectando_cercana = false;
     return false;
   }
 
-  // Verificar si el oponente está muy cerca por mucho tiempo
+  // Si el rival lleva más de 2 s pegado al frente, giro para zafarme
   if (dist_frontal < DISTANCIA_CERCANA) {
     if (!detectando_cercana) {
       detectando_cercana = true;
       tiempo_deteccion_cercana = millis();
     } else if (millis() - tiempo_deteccion_cercana > TIEMPO_DETECCION_CERCANA) {
-      // Iniciar giro evasivo
       Serial.println("Oponente muy cerca - Iniciando giro evasivo");
       en_giro_evasivo = true;
       tiempo_giro_evasivo = millis();
@@ -318,7 +299,6 @@ bool manejar_ataque(uint16_t dist_frontal, uint16_t dist_izq, uint16_t dist_der)
     detectando_cercana = false;
   }
 
-  // Lógica de ataque
   if (dist_frontal < DISTANCIA_ATAQUE) {
     Serial.println("Atacando al frente");
     avanzar(POTENCIA_MAXIMA);
@@ -358,13 +338,12 @@ void manejar_busqueda() {
 void configurar_sensores_vl53() {
   Serial.println("Configurando sensores VL53L1X...");
 
-  // Apagar todos los sensores
   digitalWrite(XSHUT_FRONTAL, LOW);
   digitalWrite(XSHUT_IZQ, LOW);
   digitalWrite(XSHUT_DER, LOW);
   delay(100);
 
-  // Configurar sensor frontal
+  // se prenden de uno en uno y a cada uno se le da su dirección
   digitalWrite(XSHUT_FRONTAL, HIGH);
   delay(50);
   if (sensor_frontal.init()) {
@@ -376,7 +355,6 @@ void configurar_sensores_vl53() {
     Serial.println("ERROR: Sensor frontal");
   }
 
-  // Configurar sensor izquierdo
   digitalWrite(XSHUT_IZQ, HIGH);
   delay(50);
   if (sensor_izquierdo.init()) {
@@ -388,7 +366,6 @@ void configurar_sensores_vl53() {
     Serial.println("ERROR: Sensor izquierdo");
   }
 
-  // Configurar sensor derecho
   digitalWrite(XSHUT_DER, HIGH);
   delay(50);
   if (sensor_derecho.init()) {
@@ -451,9 +428,9 @@ void girar_derecha(int potencia) {
 void retroceder_girando_izquierda(int potencia) {
   Serial.printf("Retroceso giro izq: %d\n", potencia);
   digitalWrite(MOTOR_IZQ_A, LOW);
-  digitalWrite(MOTOR_IZQ_B, LOW);  // Motor izquierdo parado
+  digitalWrite(MOTOR_IZQ_B, LOW);  // izquierdo parado
   digitalWrite(MOTOR_DER_A, LOW);
-  digitalWrite(MOTOR_DER_B, HIGH); // Motor derecho retrocede
+  digitalWrite(MOTOR_DER_B, HIGH); // derecho hacia atrás
   ledcWrite(PWM_CHANNEL_IZQ, 0);
   ledcWrite(PWM_CHANNEL_DER, potencia);
 }
@@ -461,9 +438,9 @@ void retroceder_girando_izquierda(int potencia) {
 void retroceder_girando_derecha(int potencia) {
   Serial.printf("Retroceso giro der: %d\n", potencia);
   digitalWrite(MOTOR_IZQ_A, LOW);
-  digitalWrite(MOTOR_IZQ_B, HIGH);  // Motor izquierdo retrocede
+  digitalWrite(MOTOR_IZQ_B, HIGH);  // izquierdo hacia atrás
   digitalWrite(MOTOR_DER_A, LOW);
-  digitalWrite(MOTOR_DER_B, LOW);   // Motor derecho parado
+  digitalWrite(MOTOR_DER_B, LOW);   // derecho parado
   ledcWrite(PWM_CHANNEL_IZQ, potencia);
   ledcWrite(PWM_CHANNEL_DER, 0);
 }
